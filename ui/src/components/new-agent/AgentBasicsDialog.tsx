@@ -77,6 +77,11 @@ export function AgentBasicsDialog({
     queryFn: instanceSettingsApi.getExperimental,
     enabled: open,
   });
+  const general = useQuery({
+    queryKey: ["company-agent-defaults", companyId],
+    queryFn: () => agentsApi.defaults(companyId!),
+    enabled: open && Boolean(companyId),
+  });
   const [name, setName] = useState(initialName);
   const [adapterType, setAdapterType] = useState(initialAdapter);
   const [step, setStep] = useState<"name" | "adapter">(setupAgentId ? "adapter" : "name");
@@ -113,6 +118,14 @@ export function AgentBasicsDialog({
     ...(antigravityAvailable ? [{ ...nativeRunner!, type: "antigravity_runtime" }] : []),
     ...(kimiAvailable ? [{ ...nativeRunner!, type: "kimi_runtime" }] : [])];
   const validAdapter = choices.some((adapter) => adapter.type === adapterType);
+  const defaultAdapter = general.data?.adapterType;
+  const defaultAvailable = choices.some(adapter => adapter.type === defaultAdapter);
+  useEffect(() => {
+    // Initial suggestion only. Never replace a board choice or restored setup.
+    if (!initialAdapter && !setupAgentId && defaultAvailable && defaultAdapter) {
+      setAdapterType(current => current || defaultAdapter);
+    }
+  }, [initialAdapter, setupAgentId, defaultAvailable, defaultAdapter]);
   async function submit() {
     if (busy.current || !name.trim() || (step === "adapter" && !validAdapter)) return;
     busy.current = true;
@@ -126,7 +139,7 @@ export function AgentBasicsDialog({
       if (!agent) {
         const existing = (await agentsApi.list(companyId)).filter(item => item.id !== setupId.current);
         const leader = existing.find(item => item.role === "ceo" && item.status !== "terminated");
-        const provisionalAdapter = adapters?.some(item => item.type === "process" && item.disabled)
+        const provisionalAdapter = validAdapter ? adapterType : adapters?.some(item => item.type === "process" && item.disabled)
           ? choices[0]?.type : "process";
         if (!provisionalAdapter) throw new Error("No agent adapters are available on this instance.");
         // This adapter is provisional; the setup hold prevents execution.

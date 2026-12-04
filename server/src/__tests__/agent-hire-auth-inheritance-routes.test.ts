@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import express from "express";
@@ -69,6 +69,7 @@ function createApp(db: Db, actor: Express.Request["actor"]) {
 describeEmbeddedPostgres("hired agent provider credential inheritance", () => {
   let db!: Db;
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
+  const previousDefaultsFile = process.env.PAPERCLIP_COMPANY_AGENT_DEFAULTS_FILE;
   const previousKeyFile = process.env.PAPERCLIP_SECRETS_MASTER_KEY_FILE;
   const secretsTmpDir = path.join(os.tmpdir(), `paperclip-agent-hire-auth-inheritance-${randomUUID()}`);
 
@@ -80,6 +81,8 @@ describeEmbeddedPostgres("hired agent provider credential inheritance", () => {
   }, 60_000);
 
   afterEach(async () => {
+    if (previousDefaultsFile === undefined) delete process.env.PAPERCLIP_COMPANY_AGENT_DEFAULTS_FILE;
+    else process.env.PAPERCLIP_COMPANY_AGENT_DEFAULTS_FILE = previousDefaultsFile;
     await db.delete(approvals);
     await db.delete(activityLog);
     await db.delete(userSecretDeclarations);
@@ -148,6 +151,81 @@ describeEmbeddedPostgres("hired agent provider credential inheritance", () => {
     const app = createApp(db, actor);
     return request(app).post(`/api/companies/${companyId}/agent-hires`).send(payload);
   }
+
+  it("company defaults cover omission, setup, explicit overrides and exact company scope", async () => {
+    const companyId = await seedCompany();
+    const otherCompanyId = await seedCompany();
+    const file = path.join(secretsTmpDir, "agent-defaults.json");
+    writeFileSync(file, JSON.stringify({ [companyId]: { adapterType: "hermes_local", adapterConfig: {
+      hermesCommand: "/synthetic/hermes-launcher", model: "synthetic-model", maxTurnsPerRun: 12,
+      env: { PAPERCLIP_HERMES_COMPANY_CONFIG: "/synthetic/company-config.json" },
+    } } }));
+    process.env.PAPERCLIP_COMPANY_AGENT_DEFAULTS_FILE = file;
+    const app = createApp(db, userActor());
+    const create = (company: string, payload: Record<string, unknown>) => request(app).post(`/api/companies/${company}/agents`).send({ name: "Synthetic teammate", ...payload });
+    const omitted = await create(companyId, {});
+    expect(omitted.status, JSON.stringify(omitted.body)).toBe(201);
+    expect(omitted.body.adapterType).toBe("hermes_local");
+    expect(omitted.body.adapterConfig).toMatchObject({ hermesCommand: "/synthetic/hermes-launcher", maxTurnsPerRun: 12 });
+    const explicit = await create(companyId, { adapterType: "hermes_local", adapterConfig: { model: "manual-model", maxTurnsPerRun: 3 } });
+    expect(explicit.status, JSON.stringify(explicit.body)).toBe(201);
+    expect(explicit.body.adapterConfig).toMatchObject({ model: "manual-model", maxTurnsPerRun: 3 });
+    const manual = await create(companyId, { adapterType: "process" });
+    expect(manual.status, JSON.stringify(manual.body)).toBe(201);
+    expect(manual.body.adapterType).toBe("process");
+    expect(manual.body.adapterConfig.hermesCommand).toBeUndefined();
+    const other = await create(otherCompanyId, {});
+    expect(other.status, JSON.stringify(other.body)).toBe(201);
+    expect(other.body.adapterType).toBe("process");
+    expect(other.body.adapterConfig.hermesCommand).toBeUndefined();
+    const setup = await create(companyId, { setupId: randomUUID(), adapterType: "process" });
+    expect(setup.status, JSON.stringify(setup.body)).toBe(201);
+    const selected = await request(app).patch(`/api/agents/${setup.body.id}`).send({ name: "Synthetic UI switch", adapterType: "hermes_local", runner: "auto", adapterConfig: {}, metadata: { setupAdapterPending: false } });
+    expect(selected.status, JSON.stringify(selected.body)).toBe(200);
+    expect(selected.body.adapterConfig).toMatchObject({ hermesCommand: "/synthetic/hermes-launcher", maxTurnsPerRun: 12 });
+    const edited = await request(app).patch(`/api/agents/${setup.body.id}`).send({ adapterConfig: { model: "setup-manual", maxTurnsPerRun: 4 } });
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect(edited.body.adapterConfig).toMatchObject({ model: "setup-manual", maxTurnsPerRun: 4 });
+    const explicitRunnerSetup = await create(companyId, { setupId: randomUUID(), adapterType: "process" });
+    expect(explicitRunnerSetup.status).toBe(201);
+    const explicitRunner = await request(app).patch(`/api/agents/${explicitRunnerSetup.body.id}`).send({
+      name: "Explicit legacy runner", adapterType: "hermes_local", runner: "legacy", adapterConfig: {}, metadata: { setupAdapterPending: false },
+    });
+    expect(explicitRunner.status, JSON.stringify(explicitRunner.body)).toBe(200);
+    expect(explicitRunner.body.adapterConfig.hermesCommand).toBeUndefined();
+    expect(explicitRunner.body.adapterConfig.maxTurnsPerRun).toBeUndefined();
+    const setupOmitted = await create(companyId, { setupId: randomUUID() });
+    expect(setupOmitted.status, JSON.stringify(setupOmitted.body)).toBe(201);
+    expect(setupOmitted.body.adapterType).toBe("hermes_local");
+    const finished = await hire(userActor(), companyId, { name: "Synthetic completed setup", setupAgentId: setup.body.id });
+    expect(finished.status, JSON.stringify(finished.body)).toBe(201);
+    expect(finished.body.agent.adapterConfig).toMatchObject({ model: "setup-manual", maxTurnsPerRun: 4 });
+    const manualEdit = await request(app).patch(`/api/agents/${manual.body.id}`).send({ name: "Manual stays manual" });
+    expect(manualEdit.status, JSON.stringify(manualEdit.body)).toBe(200);
+    expect(manualEdit.body.adapterType).toBe("process");
+    expect(manualEdit.body.adapterConfig.hermesCommand).toBeUndefined();
+    const parent = await seedParentAgent(companyId, "hermes_local", {});
+    const hired = await hire(agentActor(companyId, parent.id), companyId, { name: "Synthetic hire", role: "engineer" });
+    expect(hired.status, JSON.stringify(hired.body)).toBe(201);
+    expect(hired.body.agent.adapterConfig).toMatchObject({ hermesCommand: "/synthetic/hermes-launcher", maxTurnsPerRun: 12,
+      env: { PAPERCLIP_HERMES_COMPANY_CONFIG: { type: "plain", value: "/synthetic/company-config.json" } } });
+    const manualHermesEdit = await request(app).patch(`/api/agents/${parent.id}`).send({ adapterConfig: { maxTurnsPerRun: 5 } });
+    expect(manualHermesEdit.status, JSON.stringify(manualHermesEdit.body)).toBe(200);
+    expect(manualHermesEdit.body.adapterConfig.hermesCommand).toBeUndefined();
+    const malicious = await hire(agentActor(companyId, parent.id), companyId, { name: "Forbidden override", adapterConfig: { hermesCommand: "/synthetic/untrusted" } });
+    expect(malicious.status).toBe(403);
+    const inherited = await hire(agentActor(companyId, parent.id), companyId, { name: "Inherited preferences", inheritRuntimeFrom: "caller" });
+    expect(inherited.status, JSON.stringify(inherited.body)).toBe(201);
+    expect(inherited.body.agent.adapterConfig.hermesCommand).toBe("/synthetic/hermes-launcher");
+    const visible = await request(app).get(`/api/companies/${companyId}/agent-defaults`);
+    expect(visible.body).toEqual({ adapterType: "hermes_local" });
+    const denied = await request(createApp(db, agentActor(otherCompanyId, parent.id))).get(`/api/companies/${companyId}/agent-defaults`);
+    expect(denied.status).toBe(403);
+    delete process.env.PAPERCLIP_COMPANY_AGENT_DEFAULTS_FILE;
+    const stock = await create(companyId, {});
+    expect(stock.status, JSON.stringify(stock.body)).toBe(201);
+    expect(stock.body.adapterType).toBe("process");
+  });
 
   function childEnvOf(res: request.Response): Record<string, unknown> {
     return ((res.body.agent?.adapterConfig as { env?: Record<string, unknown> } | undefined)?.env) ?? {};

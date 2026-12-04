@@ -123,7 +123,8 @@ import {
 import { trackAgentCreated } from "@paperclipai/shared/telemetry";
 import { validate } from "../middleware/validate.js";
 import { registerAgentProjectAccessRoutes } from "./agent-project-access.js";
-import { inheritNativeRunnerAdapterConfig } from "../services/native-runtime/native-agent-runtime-inheritance.js";
+import { companyAgentDefaults, mergeCompanyAgentDefaults } from "../services/company-agent-defaults.js";
+import { inheritHermesLocalAdapterConfig, inheritNativeRunnerAdapterConfig } from "../services/native-runtime/native-agent-runtime-inheritance.js";
 import { agentInstructionRevisionService } from "../services/agent-instruction-revisions.js";
 import { agentInstructionWorkingCopyService } from "../services/agent-instruction-working-copies.js";
 import { authorizeInstructionRead } from "../services/agent-instruction-authorization.js";
@@ -4608,6 +4609,10 @@ export function agentRoutes(
       const setupAgent = await svc.getById(setupAgentId);
       if (!setupAgent || setupAgent.companyId !== companyId) throw notFound("Agent setup not found");
       await assertCanConfigureAgentSetup(req, setupAgent, true);
+      if (res.locals.agentAdapterOmitted) hireInput.adapterType = setupAgent.adapterType;
+      if (res.locals.agentConfigOmitted && hireInput.adapterType === setupAgent.adapterType && hireRunner === undefined) {
+        hireInput.adapterConfig = setupAgent.adapterConfig;
+      }
       if (!setupAgent.lifecycleHolds.includes("setup")) {
         if (!(await assertAgentReadAllowed(req, res, setupAgent))) return;
         await assertCanReadConfigurations(req, companyId);
@@ -4639,6 +4644,8 @@ export function agentRoutes(
         hireInput.adapterConfig = restoreRedactedAgentEnv(hireInput.adapterConfig, setupAgent.adapterConfig);
       }
     }
+    const hireDefaults = setupAgentId ? undefined : await companyAgentDefaults(companyId);
+    if (res.locals.agentAdapterOmitted && hireDefaults) hireInput.adapterType = hireDefaults.adapterType;
     const hiredAgentId = setupAgentId ?? randomUUID();
     const requestedHireConfig = (hireInput.adapterConfig ?? {}) as Record<string, unknown>;
     assertProviderTraceSettingTransition(req, hireInput.runtimeConfig);
@@ -4651,8 +4658,8 @@ export function agentRoutes(
       if (req.actor.type !== "agent" || !req.actor.agentId) {
         throw forbidden("Only an agent can inherit native runtime settings from the caller");
       }
-      if (hireInput.adapterType !== "paperclip_runner") {
-        throw unprocessable("inheritRuntimeFrom=caller requires adapterType=paperclip_runner");
+      if (!["paperclip_runner", "hermes_local"].includes(hireInput.adapterType)) {
+        throw unprocessable("inheritRuntimeFrom=caller requires adapterType=paperclip_runner or hermes_local");
       }
       const requestedConfig = (hireInput.adapterConfig ?? {}) as Record<string, unknown>;
       const requestedRuntime = (hireInput.runtimeConfig ?? {}) as Record<string, unknown>;
@@ -4663,10 +4670,12 @@ export function agentRoutes(
       if (!caller || caller.companyId !== companyId) {
         throw forbidden("The caller agent is not in this company");
       }
-      if (caller.adapterType !== "paperclip_runner") {
-        throw unprocessable("The caller must use the paperclip_runner adapter");
+      if (caller.adapterType !== hireInput.adapterType) {
+        throw unprocessable(`The caller must use the ${hireInput.adapterType} adapter`);
       }
-      hireInput.adapterConfig = inheritNativeRunnerAdapterConfig(caller.adapterConfig);
+      hireInput.adapterConfig = caller.adapterType === "hermes_local"
+        ? inheritHermesLocalAdapterConfig(caller.adapterConfig)
+        : inheritNativeRunnerAdapterConfig(caller.adapterConfig);
       hireInput.defaultEnvironmentId = caller.defaultEnvironmentId ?? null;
     }
     if (inheritRuntimeFrom === "caller" && hireRunner !== undefined) throw unprocessable("inheritRuntimeFrom=caller cannot be combined with runner");
@@ -4694,7 +4703,7 @@ export function agentRoutes(
       hireInput.adapterType,
       applyCreateDefaultsByAdapterType(
         hireInput.adapterType,
-        rawHireAdapterConfig,
+        mergeCompanyAgentDefaults(hireRunner === undefined ? hireDefaults : undefined, hireInput.adapterType, rawHireAdapterConfig),
       ),
       hireInput.runtimeConfig,
     );
@@ -4963,13 +4972,20 @@ export function agentRoutes(
     res.status(outcome.status).json(outcome.body);
   };
 
-  router.post("/companies/:companyId/agent-hires", validate(createAgentHireSchema), async (req, res) => {
+  router.get("/companies/:companyId/agent-defaults", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    const defaults = await companyAgentDefaults(companyId);
+    res.json({ adapterType: defaults?.adapterType ?? null });
+  });
+
+  router.post("/companies/:companyId/agent-hires", ((req, res, next) => { res.locals.agentAdapterOmitted = req.body?.adapterType === undefined && req.body?.runner === undefined; res.locals.agentConfigOmitted = req.body?.adapterConfig === undefined; next(); }), validate(createAgentHireSchema), async (req, res) => {
     if (req.body.setupAgentId) {
       await withHireRunLock(`setup:${req.params.companyId}:${req.body.setupAgentId}`, () => handleAgentHire(req, res));
     } else await handleAgentHire(req, res);
   });
 
-  router.post("/companies/:companyId/agents", validate(createAgentSchema), async (req, res) => {
+  router.post("/companies/:companyId/agents", ((req, res, next) => { res.locals.agentAdapterOmitted = req.body?.adapterType === undefined && req.body?.runner === undefined; res.locals.agentConfigOmitted = req.body?.adapterConfig === undefined; next(); }), validate(createAgentSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     await assertCanCreateAgentsForCompany(req, companyId, { hiring: true });
     if (req.body.budgetMonthlyCents > 0) assertBoard(req, COMPANY_BUDGETS_PAGE);
@@ -5010,6 +5026,8 @@ export function agentRoutes(
       runner: createRunner,
       ...createInput
     } = req.body;
+    const createDefaults = await companyAgentDefaults(companyId);
+    if (res.locals.agentAdapterOmitted && createDefaults) createInput.adapterType = createDefaults.adapterType;
     const agentId = setupId ?? randomUUID();
     const requestedCreateConfig = (createInput.adapterConfig ?? {}) as Record<string, unknown>;
     if ((createInput.runtimeConfig as Record<string, unknown> | undefined)?.cloudTrialInference === true) {
@@ -5044,7 +5062,7 @@ export function agentRoutes(
       createInput.adapterType,
       applyCreateDefaultsByAdapterType(
         createInput.adapterType,
-        rawCreateAdapterConfig,
+        mergeCompanyAgentDefaults(createRunner === undefined ? createDefaults : undefined, createInput.adapterType, rawCreateAdapterConfig),
       ),
     );
     assertExternalInstructionsAdmin(req, {
@@ -5748,6 +5766,15 @@ export function agentRoutes(
     // one since disabled) stays allowed, so a disabled harness does not make an
     // existing agent uneditable.
     let configurationWarnings: AgentConfigurationWarning[] = [];
+    // Only a new board selection in an unfinished setup gets operator defaults.
+    // Never retrofit a saved manual adapter or ordinary existing-agent edits.
+    if (req.actor.type === "board" && existing.lifecycleHolds?.includes("setup")
+        && (runner === undefined || runner === "auto") && typeof patchData.adapterType === "string"
+        && patchData.adapterType !== existing.adapterType) {
+      await assertCanConfigureAgentSetup(req, existing);
+      patchData.adapterConfig = mergeCompanyAgentDefaults(await companyAgentDefaults(existing.companyId),
+        patchData.adapterType, asRecord(patchData.adapterConfig) ?? {});
+    }
     const requestedRunnerConfig = asRecord(patchData.adapterConfig) ?? {};
     const convertingPi = existing.adapterType === "pi_local" && patchData.adapterType === "paperclip_runner"
       && (requestedRunnerConfig.provider === undefined
