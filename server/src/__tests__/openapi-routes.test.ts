@@ -1391,6 +1391,17 @@ describe("openapi routes", () => {
     expect(operation.description).toContain("save_api_response");
   });
 
+  it("documents company agent defaults without exposing operator configuration", () => {
+    const operation = loadSpecRoutes().spec.paths["/api/companies/{companyId}/agent-defaults"].get;
+    expect(operation.responses["200"].content["application/json"].schema).toMatchObject({
+      type: "object", additionalProperties: false, required: ["adapterType"],
+      properties: { adapterType: { type: "string", nullable: true } },
+    });
+    expect(Object.keys(operation.responses["200"].content["application/json"].schema.properties)).toEqual(["adapterType"]);
+    expect(operation.responses["401"]).toBeDefined();
+    expect(operation.responses["403"]).toBeDefined();
+  });
+
   it("covers the mounted server routes exactly", () => {
     const {
       routes: actualRoutes,
