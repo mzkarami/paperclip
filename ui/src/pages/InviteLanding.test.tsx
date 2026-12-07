@@ -149,6 +149,8 @@ describe("InviteLandingPage", () => {
     await act(async () => { renderInviteLanding(root, queryClient); });
     await flushReact(); await flushReact();
     expect(container.textContent).toContain("New account registration is disabled");
+    expect(container.textContent).toContain("Sign in with your existing Paperclip account to continue this invitation.");
+    expect(container.textContent).not.toContain("Create your Paperclip account first.");
     expect(container.querySelector("#invite-name")).toBeNull();
     expect(Array.from(container.querySelectorAll("button")).some(button => button.textContent === "Create account")).toBe(false);
     expect(signUpEmailMock).not.toHaveBeenCalled();
