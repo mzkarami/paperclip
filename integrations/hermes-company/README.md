@@ -29,7 +29,6 @@ Required settings (unknown fields are rejected):
 | `receiptTools` | Nonempty allowlist of native MCP tool names for sanitized completion receipts |
 | `model`, `provider`, `apiMode` | Explicit qualified inference configuration; no fallback |
 | `companyEnv` | Explicit names loaded in memory from company `.env`; never copied to run home |
-| `maxTurns`, `timeoutSeconds` | Positive enforced runner limits |
 
 All filesystem paths are absolute and operator-owned. Keep run and receipt roots
 separate from company source/config/auth. This is process-state isolation, **not an
@@ -43,8 +42,9 @@ a single executable `hermesCommand`, install an operator-owned executable wrappe
 that `exec`s that interpreter and this script with `"$@"`. Do not guess interpreter
 paths or change the shared Hermes command. Set adapter `persistSession=false`:
 `--resume` is deliberately rejected. Set its outer timeout/grace limits as well;
-SIGTERM/SIGALRM trigger cleanup, but a stalled native shutdown still requires
-process-tree supervision. The runner implements a side-effect-free `--version`
+SIGTERM triggers cleanup, but a stalled native shutdown still requires
+Paperclip process-tree SIGKILL supervision after the grace period. There is no
+inner runner alarm. The runner implements a side-effect-free `--version`
 probe without loading operator config or importing Hermes.
 
 Supported execution shape:
@@ -65,24 +65,32 @@ type, not raw server/credential-bearing errors.
 
 ## New-agent setup defaults
 
-When the company defaults endpoint selects `hermes_local`, simplified new-agent
-setup leaves turn limits, timeout and session persistence to the server defaults.
-These fields have no controls on that page; the generic serializer's implicit
-1000 turns, scaled timeout and enabled persistence are not explicit choices.
-Saved values on a resumed setup remain intact, as do explicit API and full
-configuration-form overrides. Unconfigured companies retain stock behavior.
-The defaults endpoint still returns only the adapter type, never private runtime
-paths. The authorized saved-agent response retains its existing configuration
-contract. An automatic runner choice uses company defaults; an explicit runner
-choice keeps its existing opt-out behavior.
+When the company defaults endpoint selects `hermes_local`, initial setup creation
+sends empty configuration so the server can apply explicit operator defaults.
+Subsequent setup saves preserve those returned/saved budgets; missing turn and
+timeout values use the stock serializer (currently 1000 turns and its scaled
+wall-clock timeout). The simplified page has no budget controls. Explicit saved
+values take precedence over operator defaults, which take precedence over stock
+values. Explicit API and full configuration-form choices remain supported.
 
-The bridge already validates `--max-turns` against the external policy's
-`maxTurns` before native runtime startup. Defaults and policy limits are separate:
-keep operator `maxTurnsPerRun` within that limit. The defaults schema does not
-express a runner maximum, so this change does not invent a server-side cap or
-read arbitrary runner policy files in API routes. Invalid explicit budgets can
-still be saved, but this bridge rejects them at execution. Other Hermes commands
-are not subject to this bridge's limits.
+Session persistence is separate from budgeting: selected-company setup defaults
+it to false when absent and preserves an explicitly saved value. Configure
+`persistSession=false` for this bridge because it rejects `--resume`.
+Unconfigured companies retain stock behavior. The defaults endpoint still returns
+only the adapter type, never private runtime paths. The authorized saved-agent
+response retains its existing configuration contract. An automatic runner choice
+uses company defaults; an explicit runner choice keeps its existing opt-out.
+
+The bridge accepts any positive integer `--max-turns` and passes it unchanged as
+native `max_iterations`. When omitted, it does not inject `max_iterations`, leaving
+native Hermes budgeting in control. Zero, negative and noninteger values fail
+closed. Paperclip's adapter timeout/grace settings own wall-clock supervision.
+
+**Configuration migration:** remove `maxTurns` and `timeoutSeconds` from old runner
+policy files; these obsolete keys are rejected, not silently ignored. Move desired
+budgets to adapter `maxTurnsPerRun`, `timeoutSec` and `graceSec` (or company agent
+defaults). They are defaults/explicit run settings, not runner-enforced ceilings.
+No automatic configuration or existing-agent migration is performed.
 
 ## Preserved runtime behavior
 
@@ -99,7 +107,7 @@ are not subject to this bridge's limits.
 - Run-scoped Paperclip environment reaches native secret scope and terminal
   passthrough. Required MCPs are eager and must report connected plus minimum
   inventory before inference; requested toolsets cannot omit required MCPs.
-- Native max_iterations receives the requested bounded turn cap. Partial,
+- Native max_iterations receives an explicit requested positive turn budget only. Partial,
   interrupted, failed, empty, or session-marker responses fail closed.
 - Agent/MCP resources close and per-run homes are removed on normal/error paths.
   Known run/provider/company environment secrets are redacted from final output.

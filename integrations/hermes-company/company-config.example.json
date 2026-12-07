@@ -23,7 +23,5 @@
   "apiMode": "codex_responses",
   "companyEnv": [
     "EXAMPLE_CONNECTOR_TOKEN"
-  ],
-  "maxTurns": 20,
-  "timeoutSeconds": 300
+  ]
 }

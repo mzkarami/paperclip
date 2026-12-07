@@ -514,13 +514,14 @@ function Setup({
     const config = getUIAdapter(preserveNativeHarness && runner === "paperclip" && brandType !== "pi_local" ? "paperclip_runner" : adapterType).buildAdapterConfig(preserveNativeHarness && runner === "paperclip" ? { ...values, adapterSchemaValues: nativeSchema } : values,
       antigravityCandidate ? { candidateHarnesses: [antigravityCandidate] } : undefined);
     // This simplified setup has no turn, timeout or persistence controls.
-    // Do not turn serializer defaults into explicit company-policy overrides.
+    // Preserve saved/operator values; missing budgets use the stock serializer.
     if (adapterType === "hermes_local" && companyDefaults.data?.adapterType === adapterType) {
       if (created?.adapterType === adapterType) {
         Object.assign(config, { ...created.adapterConfig, ...config });
       }
       for (const key of ["maxTurnsPerRun", "timeoutSec", "persistSession"]) {
-        delete config[key];
+        // The company bridge rejects resume; do not enable persistence implicitly.
+        if (key === "persistSession") config[key] = false;
         if (created?.adapterType === adapterType && created.adapterConfig[key] !== undefined) {
           config[key] = created.adapterConfig[key];
         }

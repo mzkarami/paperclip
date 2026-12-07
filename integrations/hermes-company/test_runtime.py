@@ -41,8 +41,8 @@ class Runtime(unittest.TestCase):
                            ('apiBase', 'https://example.invalid/api'), ('apiAliases', []),
                            ('mcpMinima', {}), ('mcpMinima', {'knowledge': 0}),
                            ('receiptTools', []), ('receiptTools', ['mcp__other__read']),
-                           ('runRoot', 'relative'), ('maxTurns', True),
-                           ('timeoutSeconds', 0), ('companyEnv', ['PAPERCLIP_API_KEY'])]:
+                           ('runRoot', 'relative'), ('maxTurns', 20),
+                           ('timeoutSeconds', 300), ('companyEnv', ['PAPERCLIP_API_KEY'])]:
             with self.subTest(key=key, value=value):
                 file.write_text(json.dumps(dict(self.policy, **{key: value})))
                 with self.assertRaises(b.BridgeError): b.load_policy(str(file))
@@ -61,7 +61,7 @@ class Runtime(unittest.TestCase):
 
     def test_arguments_and_version(self):
         for argv in [['chat', '-q', 'x', '--resume', 'old'], ['chat', '-q', 'x', '--max-turns', '0'],
-                     ['chat', '-q', 'x', '--max-turns', '21'], ['chat', '-q', 'x', '--provider', 'other'],
+                     ['chat', '-q', 'x', '--max-turns', '-1'], ['chat', '-q', 'x', '--provider', 'other'],
                      ['chat', '-q', 'x', '--model', 'other'], ['chat']]:
             with self.assertRaises(b.BridgeError): b.parse(argv)
         result = subprocess.run([sys.executable, str(Path(b.__file__)), '--version'],
@@ -69,18 +69,28 @@ class Runtime(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.strip(), 'paperclip-hermes-company 1')
 
-    def test_turn_budget_uses_configured_contract(self):
-        for limit in (7, 37, 1200):
-            with self.subTest(limit=limit), patch.dict(b.POLICY, maxTurns=limit):
-                self.assertEqual(b.parse(['chat', '-q', 'x']).max_turns, limit)
-                self.assertEqual(b.parse(['chat', '-q', 'x', '--max-turns', '1']).max_turns, 1)
+    def test_turn_budget_delegates_to_native_unless_explicit(self):
+        self.assertIsNone(b.parse(['chat', '-q', 'x']).max_turns)
+        for limit in (1, 7, 20, 50, 1000, 1200):
+            with self.subTest(limit=limit):
                 self.assertEqual(b.parse(['chat', '-q', 'x', '--max-turns', str(limit)]).max_turns, limit)
-                for invalid in ('0', '-1', str(limit + 1), '1.5'):
-                    with self.assertRaises((b.BridgeError, SystemExit)):
-                        with contextlib.redirect_stderr(io.StringIO()):
-                            b.parse(['chat', '-q', 'x', '--max-turns', invalid])
+        for invalid in ('0', '-1', '1.5', 'true', 'invalid'):
+            with self.subTest(invalid=invalid), self.assertRaises(b.BridgeError):
+                b.parse(['chat', '-q', 'x', '--max-turns', invalid])
 
-    def exercise(self, *, incomplete=False, readiness=False):
+    def test_main_uses_outer_supervision_without_alarm(self):
+        for failure in (False, True):
+            with self.subTest(failure=failure), patch.object(b, 'load_policy', return_value=self.policy), \
+                    patch.object(b, 'run', side_effect=KeyboardInterrupt if failure else None, return_value='done'), \
+                    patch.object(b.signal, 'signal') as handler, patch.object(b.signal, 'alarm') as alarm, \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(b.main(['chat', '-q', 'x']), 1 if failure else 0)
+                handler.assert_called_once_with(b.signal.SIGTERM, b.terminate)
+                alarm.assert_not_called()
+        with self.assertRaises(KeyboardInterrupt):
+            b.terminate(b.signal.SIGTERM, None)
+
+    def exercise(self, *, incomplete=False, readiness=False, max_turns: int | None = 7, interrupted=False):
         modules = {}
         homes, agents, shutdowns, resolved = [], [], [], []
         def module(name, **values):
@@ -102,10 +112,15 @@ class Runtime(unittest.TestCase):
                 self.callback = tool_progress_callback
                 self.closed = False
                 agents.append(self)
-                outer.assertEqual(kw['max_iterations'], 7)
+                if max_turns is None:
+                    outer.assertNotIn('max_iterations', kw)
+                else:
+                    outer.assertEqual(kw['max_iterations'], max_turns)
                 outer.assertTrue({'knowledge', 'business'} <= set(kw['enabled_toolsets']))
                 outer.assertFalse((Path(os.environ['HERMES_HOME']) / 'auth.json').exists())
             def run_conversation(self, query):
+                if interrupted:
+                    b.terminate(b.signal.SIGTERM, None)
                 for name in b.POLICY['receiptTools']:
                     self.callback('tool.completed', name, is_error=False, result='private-content')
                 return {'completed': not incomplete, 'final_response': 'synthetic-provider-secret synthetic-secret done'}
@@ -133,8 +148,11 @@ class Runtime(unittest.TestCase):
         with patch.dict(sys.modules, modules), patch.object(b, 'silent', contextlib.nullcontext), patch.object(b, 'verify_identity', side_effect=lambda e: verify(e, opener(e))):
             for _ in range(2):
                 with patch.dict(os.environ, env(), clear=True), patch.object(sys, 'path', list(sys.path)):
-                    args = b.parse(['readiness'] if readiness else ['chat', '-q', 'synthetic', '--max-turns', '7', '--require-read-receipts'])
-                    if incomplete:
+                    budget = [] if max_turns is None else ['--max-turns', str(max_turns)]
+                    args = b.parse(['readiness'] if readiness else ['chat', '-q', 'synthetic', '--require-read-receipts', *budget])
+                    if interrupted:
+                        with self.assertRaises(KeyboardInterrupt): b.run(args)
+                    elif incomplete:
                         with self.assertRaises(b.BridgeError): b.run(args)
                     else:
                         answer = b.run(args)
@@ -154,6 +172,15 @@ class Runtime(unittest.TestCase):
             receipts = list(Path(self.policy['receiptPath']).glob('*.jsonl'))
             self.assertEqual(len(receipts), 2)
             self.assertTrue(all('private-content' not in path.read_text() for path in receipts))
+
+    def test_native_default_constructor_budget(self):
+        self.exercise(max_turns=None)
+
+    def test_stock_constructor_budget(self):
+        self.exercise(max_turns=1000)
+
+    def test_outer_termination_cleans_resources(self):
+        self.exercise(interrupted=True)
 
     def test_two_runs_isolated_and_cleaned(self):
         self.exercise()

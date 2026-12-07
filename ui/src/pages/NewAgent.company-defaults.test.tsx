@@ -4,37 +4,61 @@ import { api, click, render, container } from "./NewAgent.company-defaults.test-
 import { mergeCompanyAgentDefaults } from "../../../server/src/services/company-agent-defaults";
 
 describe("untouched company Hermes setup", () => {
-  it.each([20, 37])("leaves configured %i-turn budgets to the server", async (maxTurnsPerRun) => {
+  it.each(["Finish setup", "Save & exit"])("uses stock budgets with launcher-only defaults on %s", async (action) => {
+    api.defaults.mockResolvedValue({ adapterType: "hermes_local" });
+    const create = api.create.getMockImplementation()!;
+    api.create.mockImplementation(async (company, input) => {
+      const record = await create(company, input);
+      record.adapterConfig = mergeCompanyAgentDefaults({ adapterType: "hermes_local", adapterConfig: {
+        hermesCommand: "/synthetic/runner", persistSession: false,
+      } }, "hermes_local", input.adapterConfig);
+      return record;
+    });
+    await render("hermes_local");
+    await click(action);
+    // Initial setup creation intentionally sends no budgets so the server can overlay defaults.
+    expect(api.create.mock.calls[0][1].adapterConfig).toEqual({});
+    const writes = [...api.update.mock.calls, ...api.hire.mock.calls];
+    expect(writes.length).toBeGreaterThan(0);
+    for (const call of writes) {
+      expect(call[1].adapterConfig).toMatchObject({
+        hermesCommand: "/synthetic/runner", maxTurnsPerRun: 1000, timeoutSec: 20000, persistSession: false,
+      });
+    }
+  });
+  it.each([20, 37])("preserves %i-turn operator defaults returned by setup creation", async (maxTurnsPerRun) => {
+    api.defaults.mockResolvedValue({ adapterType: "hermes_local" });
+    const create = api.create.getMockImplementation()!;
+    api.create.mockImplementation(async (company, input) => {
+      const record = await create(company, input);
+      record.adapterConfig = mergeCompanyAgentDefaults({ adapterType: "hermes_local", adapterConfig: {
+        maxTurnsPerRun, timeoutSec: 300, persistSession: false,
+      } }, "hermes_local", input.adapterConfig);
+      return record;
+    });
+    await render("hermes_local");
+    await click("Finish setup");
+    expect(api.hire.mock.calls[0][1].adapterConfig).toMatchObject({ maxTurnsPerRun, timeoutSec: 300, persistSession: false });
+  });
+  it("does not implicitly enable persistence for a selected company bridge", async () => {
     api.defaults.mockResolvedValue({ adapterType: "hermes_local" });
     await render("hermes_local");
     await click("Finish setup");
-    expect(api.hire).toHaveBeenCalled();
-    const writes = [...api.create.mock.calls, ...api.update.mock.calls, ...api.hire.mock.calls];
-    const configs = writes.map(call => call[1].adapterConfig).filter(config => config);
-    expect(configs.length).toBeGreaterThan(0);
-    for (const config of configs) {
-      expect(config).not.toHaveProperty("maxTurnsPerRun");
-      expect(config).not.toHaveProperty("timeoutSec");
-      expect(config).not.toHaveProperty("persistSession");
-    }
-    const config = api.hire.mock.calls[0][1].adapterConfig;
-    expect(mergeCompanyAgentDefaults({ adapterType: "hermes_local", adapterConfig: {
-      maxTurnsPerRun, timeoutSec: 300, persistSession: false,
-    } }, "hermes_local", config)).toMatchObject({ maxTurnsPerRun, timeoutSec: 300, persistSession: false });
+    expect(api.hire.mock.calls[0][1].adapterConfig).toMatchObject({ maxTurnsPerRun: 1000, timeoutSec: 20000, persistSession: false });
   });
-  it("preserves explicit saved budgets when completing setup", async () => {
+  it.each([{ turns: 7, timeout: 77 }, { turns: 1000, timeout: 0 }])("preserves explicit saved budgets $turns/$timeout when completing setup", async ({ turns, timeout }) => {
     api.defaults.mockResolvedValue({ adapterType: "hermes_local" });
     const create = api.create.getMockImplementation()!;
     api.create.mockImplementation(async (company, input) => {
       const record = await create(company, input);
       record.adapterType = "hermes_local";
-      record.adapterConfig = { hermesCommand: "/synthetic/runner", provider: "synthetic-provider", model: "synthetic-model", maxTurnsPerRun: 7, timeoutSec: 77, persistSession: false, env: { PAPERCLIP_HERMES_COMPANY_CONFIG: "/synthetic/policy.json" } };
+      record.adapterConfig = { hermesCommand: "/synthetic/runner", provider: "synthetic-provider", model: "synthetic-model", maxTurnsPerRun: turns, timeoutSec: timeout, persistSession: false, env: { PAPERCLIP_HERMES_COMPANY_CONFIG: "/synthetic/policy.json" } };
       return record;
     });
     await render("hermes_local");
     await click("Finish setup");
     expect(api.hire).toHaveBeenCalledWith("company-1", expect.objectContaining({
-      adapterConfig: expect.objectContaining({ hermesCommand: "/synthetic/runner", provider: "synthetic-provider", model: "synthetic-model", maxTurnsPerRun: 7, timeoutSec: 77, persistSession: false, env: { PAPERCLIP_HERMES_COMPANY_CONFIG: "/synthetic/policy.json" } }),
+      adapterConfig: expect.objectContaining({ hermesCommand: "/synthetic/runner", provider: "synthetic-provider", model: "synthetic-model", maxTurnsPerRun: turns, timeoutSec: timeout, persistSession: false, env: { PAPERCLIP_HERMES_COMPANY_CONFIG: "/synthetic/policy.json" } }),
     }));
   });
   it("does not serialize stock limits while the defaults request is pending", async () => {

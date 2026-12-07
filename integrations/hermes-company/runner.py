@@ -127,8 +127,7 @@ def load_policy(path):
         cfg = json.loads(data)
         required = {'companyId', 'companyHome', 'runtimeSource', 'bootstrapHome',
                     'runRoot', 'receiptPath', 'apiBase', 'apiAliases', 'mcpMinima',
-                    'receiptTools', 'model', 'provider', 'apiMode', 'companyEnv',
-                    'maxTurns', 'timeoutSeconds'}
+                    'receiptTools', 'model', 'provider', 'apiMode', 'companyEnv'}
         if not isinstance(cfg, dict) or set(cfg) != required:
             raise ValueError()
         if not isinstance(cfg['companyId'], str) or not re.fullmatch(UUID_PATTERN, cfg['companyId']):
@@ -157,9 +156,6 @@ def load_policy(path):
                 raise ValueError()
         if not isinstance(cfg['companyEnv'], list) or any(not isinstance(k, str) or not re.fullmatch(r'[A-Z][A-Z0-9_]*', k) or k.startswith(('PAPERCLIP_', 'HERMES_', 'PYTHON', 'LD_')) or k in ('PATH', 'HOME', 'TMPDIR') for k in cfg['companyEnv']):
             raise ValueError()
-        for key in ('maxTurns', 'timeoutSeconds'):
-            if type(cfg[key]) is not int or cfg[key] < 1:
-                raise ValueError()
         return cfg
     except (ValueError, TypeError, KeyError):
         raise BridgeError('invalid operator config') from None
@@ -183,10 +179,9 @@ def parse(argv):
     a = p.parse_args(argv)
     a.model = a.model or POLICY['model']
     a.provider = a.provider or POLICY['provider']
-    a.max_turns = a.max_turns if a.max_turns is not None else POLICY['maxTurns']
     if a.model != POLICY['model'] or a.provider != POLICY['provider']:
         raise BridgeError('unapproved model or provider')
-    if not 1 <= a.max_turns <= POLICY['maxTurns'] or (a.command == 'chat' and not a.query.strip()):
+    if (a.max_turns is not None and a.max_turns < 1) or (a.command == 'chat' and not a.query.strip()):
         raise BridgeError('query or budget invalid')
     if a.toolsets and not re.fullmatch(r'[A-Za-z0-9_, -]+', a.toolsets):
         raise BridgeError('toolsets invalid')
@@ -343,7 +338,9 @@ def run(a, resolver=None, agent_factory=None):
             tools = list(dict.fromkeys([*tools, *POLICY['mcpMinima']]))
             from hermes_cli.oneshot import _oneshot_clarify_callback
             STAGE = 'agent-construction'
-            agent = (agent_factory or AIAgent)(model=a.model, max_iterations=a.max_turns,
+            # Omission delegates to native Hermes; explicit positive budgets pass through.
+            budget = {'max_iterations': a.max_turns} if a.max_turns is not None else {}
+            agent = (agent_factory or AIAgent)(model=a.model, **budget,
                             **{k: runtime.get(k) for k in ('api_key', 'base_url', 'provider', 'requested_provider', 'api_mode', 'credential_pool', 'request_overrides')},
                             enabled_toolsets=tools, quiet_mode=True, platform='cli', cwd=cwd,
                             save_trajectories=False, verbose_logging=False, session_db=None,
@@ -391,19 +388,15 @@ def main(argv=None):
         print('paperclip-hermes-company 1')
         return 0
     signal.signal(signal.SIGTERM, terminate)
-    signal.signal(signal.SIGALRM, terminate)
     try:
         STAGE = 'operator-config'
         POLICY = load_policy(os.environ.get('PAPERCLIP_HERMES_COMPANY_CONFIG'))
-        signal.alarm(POLICY['timeoutSeconds'])
         STAGE = 'arguments'
         print(run(parse(argv)))
         return 0
     except (Exception, KeyboardInterrupt, SystemExit) as exc:
         print('paperclip company runner failed: stage=' + STAGE + ' type=' + type(exc).__name__, file=sys.stderr)
         return 1
-    finally:
-        signal.alarm(0)
 
 if __name__ == '__main__':
     sys.dont_write_bytecode = True
