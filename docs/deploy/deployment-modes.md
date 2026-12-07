@@ -86,6 +86,23 @@ Existing configurations that set only the legacy flag keep their behavior.
 
 Invite mode also accepts the bootstrap CEO invite from `paperclipai auth bootstrap-ceo`, so a new instance can start in invite mode.
 
+Each invite can register **one account**. Registration atomically binds the invite to
+that user; a failed credential transaction does not use it up. If the response is
+lost or acceptance fails, sign in with the credentials you just chose and reopen
+the invite. Only that user can finish acceptance. Human company invitations grant
+the configured membership and role automatically on acceptance; they do not wait
+for an additional administrator approval. Registration itself grants no membership.
+
+Links remain bearer secrets, not email-bound invitations: whoever first uses a
+valid link can register. Deliver links privately and revoke mistakes. No mailbox
+verification is added. Reverse proxies must not log `x-paperclip-invite-token`.
+The application redacts that header. These semantics require the registration
+claim migration and an upgraded server; do not enable invite enrollment while old
+server processes are still serving requests.
+
+This mode builds on [PR #15539](https://github.com/paperclipai/paperclip/pull/15539)
+by Vyacheslav Scherbinin, with single-account claims and admission hardening.
+
 ## Board Claim Flow
 
 When migrating from `local_trusted` to `authenticated`, Paperclip emits a one-time claim URL at startup:

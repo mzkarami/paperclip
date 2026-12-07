@@ -142,6 +142,19 @@ describe("InviteLandingPage", () => {
     vi.clearAllMocks();
   });
 
+  it("offers only existing-account sign-in when registration is disabled", async () => {
+    healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", authSignUpMode: "disabled" });
+    const root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => { renderInviteLanding(root, queryClient); });
+    await flushReact(); await flushReact();
+    expect(container.textContent).toContain("New account registration is disabled");
+    expect(container.querySelector("#invite-name")).toBeNull();
+    expect(Array.from(container.querySelectorAll("button")).some(button => button.textContent === "Create account")).toBe(false);
+    expect(signUpEmailMock).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+  });
+
   it("keeps agent-invite onboarding on legacy adapters", async () => {
     getInviteMock.mockResolvedValue({
       id: "invite-1",
@@ -361,7 +374,7 @@ describe("InviteLandingPage", () => {
       { inviteToken: "pcp_invite_test" },
     );
     expect(container.textContent).toContain(
-      "This invite can no longer be used to create an account. Ask the person who invited you for a new invite link.",
+      "This invite can no longer be used to create an account. If you already created an account, choose I already have an account and sign in. Otherwise ask the person who invited you for a new invite link.",
     );
 
     await act(async () => {

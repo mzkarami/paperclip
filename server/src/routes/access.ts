@@ -16,6 +16,7 @@ import { isIP } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Router } from "express";
+import { claimInvite } from "../lib/claim-invite.js";
 import type { NextFunction, Request, Response } from "express";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne } from "drizzle-orm";
 import { z } from "zod";
@@ -3245,6 +3246,12 @@ export function accessRoutes(
       throw conflict("Join request missing user identity");
     }
 
+    // Completed admission is an idempotent read, not authority to restore a
+    // role or grants that an administrator changed after the original acceptance.
+    if (input.joinRequest.status === "approved") {
+      return input.joinRequest;
+    }
+
     const membershipRole = resolveHumanInviteRole(
       input.invite.defaultsPayload as Record<string, unknown> | null,
     );
@@ -3266,10 +3273,6 @@ export function accessRoutes(
       grants,
       input.invite.invitedByUserId ?? null,
     );
-
-    if (input.joinRequest.status === "approved") {
-      return input.joinRequest;
-    }
 
     const approvedAt = new Date();
     const approvedByUserId =
@@ -3762,6 +3765,9 @@ export function accessRoutes(
       if (!invite || invite.revokedAt || inviteExpired(invite)) {
         throw notFound("Invite not found");
       }
+      if (invite.registeredUserId && (
+        req.actor.type !== "board" || req.actor.userId !== invite.registeredUserId || req.body.requestType !== "human"
+      )) throw notFound("Invite not found");
       const inviteAlreadyAccepted = Boolean(invite.acceptedAt);
       const existingJoinRequestForInvite = inviteAlreadyAccepted
         ? await db
@@ -3788,18 +3794,7 @@ export function accessRoutes(
         const claimed = await claimFirstInstanceAdmin(db, {
           userId,
           onClaim: async (tx) => {
-            const updatedInvite = await tx
-              .update(invites)
-              .set({ acceptedAt: new Date(), updatedAt: new Date() })
-              .where(
-                and(
-                  eq(invites.id, invite.id),
-                  isNull(invites.acceptedAt),
-                  isNull(invites.revokedAt)
-                )
-              )
-              .returning()
-              .then((rows) => rows[0] ?? null);
+            const updatedInvite = await claimInvite(tx, invite.id, userId);
             if (!updatedInvite) {
               throw conflict("Bootstrap invite is no longer available");
             }
@@ -3843,6 +3838,7 @@ export function accessRoutes(
       }
       if (
         requestType === "human" &&
+        !inviteAlreadyAccepted &&
         actorHasActiveUserMembership(req, companyId)
       ) {
         throw conflict("You already belong to this company");
@@ -3995,29 +3991,15 @@ export function accessRoutes(
       let created = !inviteAlreadyAccepted
         ? existingHumanJoinRequest
           ? await db.transaction(async (tx) => {
-              await tx
-                .update(invites)
-                .set({ acceptedAt: new Date(), updatedAt: new Date() })
-                .where(
-                  and(
-                    eq(invites.id, invite.id),
-                    isNull(invites.acceptedAt),
-                    isNull(invites.revokedAt)
-                  )
-                );
+              if (!await claimInvite(tx, invite.id, actorRequestingUserId)) {
+                throw conflict("Invite is no longer available");
+              }
               return existingHumanJoinRequest;
             })
           : await db.transaction(async (tx) => {
-              await tx
-                .update(invites)
-                .set({ acceptedAt: new Date(), updatedAt: new Date() })
-                .where(
-                  and(
-                    eq(invites.id, invite.id),
-                    isNull(invites.acceptedAt),
-                    isNull(invites.revokedAt)
-                  )
-                );
+              if (!await claimInvite(tx, invite.id, actorRequestingUserId)) {
+                throw conflict("Invite is no longer available");
+              }
 
               await notifyRetentionWork(tx, "join_request");
               const row = await tx

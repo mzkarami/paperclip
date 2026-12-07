@@ -94,7 +94,7 @@ function mapInviteAuthFeedback(
     return {
       tone: "error",
       message:
-        "This invite can no longer be used to create an account. Ask the person who invited you for a new invite link.",
+        "This invite can no longer be used to create an account. If you already created an account, choose I already have an account and sign in. Otherwise ask the person who invited you for a new invite link.",
     };
   }
 
@@ -246,6 +246,10 @@ export function InviteLandingPage() {
     queryKey: queryKeys.health,
     queryFn: () => healthApi.get(),
   });
+  const signUpDisabled = healthQuery.data?.authSignUpMode === "disabled";
+  useEffect(() => {
+    if (signUpDisabled) setAuthMode("sign_in");
+  }, [signUpDisabled]);
   const availableJoinAdapterOptions = joinAdapterOptions.filter(type => !healthQuery.data?.cloud || harnessPolicy.isCloudHarnessAllowed(type));
   const enabledJoinAdapterOptions = availableJoinAdapterOptions.filter(type => ENABLED_INVITE_ADAPTERS.has(type));
   const selectedAdapterType = enabledJoinAdapterOptions.includes(adapterType) ? adapterType : enabledJoinAdapterOptions[0];
@@ -392,6 +396,9 @@ export function InviteLandingPage() {
 
   const authMutation = useMutation({
     mutationFn: async () => {
+      if (authMode === "sign_up" && signUpDisabled) {
+        throw new Error("New account registration is disabled. Sign in with an existing account.");
+      }
       if (authMode === "sign_in") {
         await authApi.signInEmail({ email: email.trim(), password });
         return;
@@ -696,12 +703,14 @@ export function InviteLandingPage() {
                   <p className="mt-1 text-sm text-zinc-400">
                     {authMode === "sign_up"
                       ? `Start with a Paperclip account. After that, you'll come right back here to accept the invite for ${companyDisplayName}.`
-                      : "Use the Paperclip account that already matches this invite. If you do not have one yet, switch back to create account."}
+                      : signUpDisabled
+                        ? "New account registration is disabled. Sign in with an existing account."
+                        : "Use your existing Paperclip account, or switch to create account."}
                   </p>
                 </div>
 
                 <div className="flex gap-2">
-                  <button
+                  {!signUpDisabled && <button
                     type="button"
                     className={`${modeButtonBaseClassName} ${
                       authMode === "sign_up"
@@ -714,7 +723,7 @@ export function InviteLandingPage() {
                     }}
                   >
                     Create account
-                  </button>
+                    </button>}
                   <button
                     type="button"
                     className={`${modeButtonBaseClassName} ${
@@ -834,7 +843,9 @@ export function InviteLandingPage() {
                 <p className="text-xs leading-5 text-zinc-500">
                   {authMode === "sign_up"
                     ? "Already signed up before? Use the existing-account option instead so the invite lands on the right Paperclip user."
-                    : "No account yet? Switch back to create account so you can accept the invite with a new login."}
+                    : signUpDisabled
+                      ? "Ask your instance administrator if you need a new account."
+                      : "No account yet? Switch back to create account so you can accept the invite with a new login."}
                 </p>
               </div>
             ) : (

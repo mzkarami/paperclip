@@ -13,7 +13,9 @@
  * Accepted invites are rejected because `POST /api/invites/:token/accept` only
  * replays an accepted invite for the account that already accepted it, so a
  * brand-new account could never use one. Invites carry no email binding, so
- * any email may be used with a valid token.
+ * any email may be used with a valid token. Successful registration durably binds
+ * the invite to that user; recover a lost response by signing in, not signing up
+ * again. The database claim rolls back together with failed credential creation.
  */
 
 import { createHash } from "node:crypto";
@@ -67,6 +69,7 @@ export function evaluateInviteSignUp(input: {
   const invite = input.invite;
   if (
     !invite ||
+    Boolean(invite.registeredUserId) ||
     inviteState(invite, input.now ?? Date.now()) !== "active" ||
     invite.allowedJoinTypes === "agent"
   ) {
@@ -137,8 +140,15 @@ export function inviteSignUpAuthOptions(db: Db) {
     databaseHooks: {
       user: {
         create: {
-          before: async (_user: unknown, ctx: { headers?: Headers } | null) => {
-            await assertInviteSignUpAllowed(db, { mode: "invite", headers: ctx?.headers });
+          before: async (user: Record<string, unknown>, ctx: { headers?: Headers } | null) => {
+            const token = normalizeInviteSignUpToken(ctx?.headers?.get(INVITE_SIGN_UP_TOKEN_HEADER));
+            const invite = token ? await loadInviteBySignUpToken(db, token) : null;
+            if (!evaluateInviteSignUp({ mode: "invite", token, invite }).allowed || !invite) {
+              throw inviteSignUpRejectedError();
+            }
+            // Internal-only field. The database atomically claims the invite when
+            // inserting this user; the auth transaction also includes credentials.
+            return { data: { ...user, registrationInviteId: invite.id } };
           },
         },
       },

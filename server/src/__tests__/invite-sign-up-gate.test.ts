@@ -29,6 +29,7 @@ function makeInvite(overrides: Partial<InviteRow> = {}): InviteRow {
     invitedByUserId: "user-1",
     revokedAt: null,
     acceptedAt: null,
+    registeredUserId: null,
     createdAt: new Date(NOW - 60_000),
     updatedAt: new Date(NOW - 60_000),
     ...overrides,
@@ -174,6 +175,6 @@ describe("inviteSignUpAuthOptions user-creation backstop", () => {
     const before = inviteSignUpAuthOptions(db).databaseHooks.user.create.before;
     await expect(
       before(user, { headers: new Headers({ [INVITE_SIGN_UP_TOKEN_HEADER]: TOKEN }) }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ data: { ...user, registrationInviteId: makeInvite().id } });
   });
 });

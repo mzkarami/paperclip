@@ -18,9 +18,18 @@ function SignInPage({ mode }: { mode: AuthSignUpMode }) {
 }
 
 const meta: Meta<typeof SignInPage> = {
-  title: "Auth/Sign-up modes",
+  id: "auth-sign-up-modes",
+  title: "Getting started and access/Login, invitations, and access/Sign-up modes",
   component: SignInPage,
-  parameters: { layout: "fullscreen" },
+  parameters: {
+    layout: "fullscreen",
+    paperclip: {
+      capabilities: ["access/login"],
+      implementation: "production",
+      boundary: "fixtures",
+      notes: "Registration modes with cached health and session fixtures; no authentication requests are verified.",
+    },
+  },
 };
 
 export default meta;
