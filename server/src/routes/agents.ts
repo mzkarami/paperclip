@@ -4703,7 +4703,7 @@ export function agentRoutes(
       hireInput.adapterType,
       applyCreateDefaultsByAdapterType(
         hireInput.adapterType,
-        mergeCompanyAgentDefaults(hireRunner === undefined ? hireDefaults : undefined, hireInput.adapterType, rawHireAdapterConfig),
+        mergeCompanyAgentDefaults(hireRunner === undefined || hireRunner === "auto" ? hireDefaults : undefined, hireInput.adapterType, rawHireAdapterConfig),
       ),
       hireInput.runtimeConfig,
     );
@@ -5062,7 +5062,7 @@ export function agentRoutes(
       createInput.adapterType,
       applyCreateDefaultsByAdapterType(
         createInput.adapterType,
-        mergeCompanyAgentDefaults(createRunner === undefined ? createDefaults : undefined, createInput.adapterType, rawCreateAdapterConfig),
+        mergeCompanyAgentDefaults(createRunner === undefined || createRunner === "auto" ? createDefaults : undefined, createInput.adapterType, rawCreateAdapterConfig),
       ),
     );
     assertExternalInstructionsAdmin(req, {

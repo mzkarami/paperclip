@@ -2,6 +2,7 @@
 import contextlib
 import copy
 import json
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -67,6 +68,17 @@ class Runtime(unittest.TestCase):
                                 capture_output=True, text=True, env={'PATH': os.environ['PATH']})
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.strip(), 'paperclip-hermes-company 1')
+
+    def test_turn_budget_uses_configured_contract(self):
+        for limit in (7, 37, 1200):
+            with self.subTest(limit=limit), patch.dict(b.POLICY, maxTurns=limit):
+                self.assertEqual(b.parse(['chat', '-q', 'x']).max_turns, limit)
+                self.assertEqual(b.parse(['chat', '-q', 'x', '--max-turns', '1']).max_turns, 1)
+                self.assertEqual(b.parse(['chat', '-q', 'x', '--max-turns', str(limit)]).max_turns, limit)
+                for invalid in ('0', '-1', str(limit + 1), '1.5'):
+                    with self.assertRaises((b.BridgeError, SystemExit)):
+                        with contextlib.redirect_stderr(io.StringIO()):
+                            b.parse(['chat', '-q', 'x', '--max-turns', invalid])
 
     def exercise(self, *, incomplete=False, readiness=False):
         modules = {}

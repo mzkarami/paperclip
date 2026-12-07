@@ -63,6 +63,27 @@ and company IDs to the wake and operator company. An allowed caller alias never
 changes the credentialed request destination. Failures print only stage and error
 type, not raw server/credential-bearing errors.
 
+## New-agent setup defaults
+
+When the company defaults endpoint selects `hermes_local`, simplified new-agent
+setup leaves turn limits, timeout and session persistence to the server defaults.
+These fields have no controls on that page; the generic serializer's implicit
+1000 turns, scaled timeout and enabled persistence are not explicit choices.
+Saved values on a resumed setup remain intact, as do explicit API and full
+configuration-form overrides. Unconfigured companies retain stock behavior.
+The defaults endpoint still returns only the adapter type, never private runtime
+paths. The authorized saved-agent response retains its existing configuration
+contract. An automatic runner choice uses company defaults; an explicit runner
+choice keeps its existing opt-out behavior.
+
+The bridge already validates `--max-turns` against the external policy's
+`maxTurns` before native runtime startup. Defaults and policy limits are separate:
+keep operator `maxTurnsPerRun` within that limit. The defaults schema does not
+express a runner maximum, so this change does not invent a server-side cap or
+read arbitrary runner policy files in API routes. Invalid explicit budgets can
+still be saved, but this bridge rejects them at execution. Other Hermes commands
+are not subject to this bridge's limits.
+
 ## Preserved runtime behavior
 
 - Managed-runtime bootstrap uses the configured installation home first, then the

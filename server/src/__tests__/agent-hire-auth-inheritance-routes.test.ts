@@ -167,6 +167,24 @@ describeEmbeddedPostgres("hired agent provider credential inheritance", () => {
     expect(omitted.status, JSON.stringify(omitted.body)).toBe(201);
     expect(omitted.body.adapterType).toBe("hermes_local");
     expect(omitted.body.adapterConfig).toMatchObject({ hermesCommand: "/synthetic/hermes-launcher", maxTurnsPerRun: 12 });
+    // The untouched setup page sends runner=auto, not an omitted runner.
+    const autoSetup = await create(companyId, { setupId: randomUUID(), adapterType: "hermes_local", runner: "auto", adapterConfig: {} });
+    expect(autoSetup.status, JSON.stringify(autoSetup.body)).toBe(201);
+    expect(autoSetup.body.adapterConfig).toMatchObject({ hermesCommand: "/synthetic/hermes-launcher", maxTurnsPerRun: 12 });
+    const autoUpdate = await request(app).patch(`/api/agents/${autoSetup.body.id}`).send({
+      adapterType: "hermes_local", runner: "auto", adapterConfig: {},
+    });
+    expect(autoUpdate.status, JSON.stringify(autoUpdate.body)).toBe(200);
+    expect(autoUpdate.body.adapterConfig).toMatchObject({ hermesCommand: "/synthetic/hermes-launcher", maxTurnsPerRun: 12 });
+    const autoFinished = await hire(userActor(), companyId, {
+      name: "Untouched setup", setupAgentId: autoSetup.body.id, adapterType: "hermes_local",
+      adapterConfig: autoUpdate.body.adapterConfig,
+    });
+    expect(autoFinished.status, JSON.stringify(autoFinished.body)).toBe(201);
+    expect(autoFinished.body.agent.adapterConfig).toMatchObject({ hermesCommand: "/synthetic/hermes-launcher", maxTurnsPerRun: 12 });
+    const autoHire = await hire(userActor(), companyId, { name: "Automatic hire", role: "engineer", adapterType: "hermes_local", runner: "auto", adapterConfig: {} });
+    expect(autoHire.status, JSON.stringify(autoHire.body)).toBe(201);
+    expect(autoHire.body.agent.adapterConfig).toMatchObject({ hermesCommand: "/synthetic/hermes-launcher", maxTurnsPerRun: 12 });
     const explicit = await create(companyId, { adapterType: "hermes_local", adapterConfig: { model: "manual-model", maxTurnsPerRun: 3 } });
     expect(explicit.status, JSON.stringify(explicit.body)).toBe(201);
     expect(explicit.body.adapterConfig).toMatchObject({ model: "manual-model", maxTurnsPerRun: 3 });
