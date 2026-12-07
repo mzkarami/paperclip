@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inheritNativeRunnerAdapterConfig } from "./native-agent-runtime-inheritance.js";
+import { inheritHermesLocalAdapterConfig, inheritNativeRunnerAdapterConfig } from "./native-agent-runtime-inheritance.js";
 import { resolvePaperclipRunnerProviderProfile } from "./provider-profile.js";
 
 describe("native hire runtime inheritance", () => {
@@ -53,4 +53,14 @@ describe("native hire runtime inheritance", () => {
 
 it("preserves Pi thinking configuration without live identity or credentials", () => {
   expect(inheritNativeRunnerAdapterConfig({ provider: "acpx", acpxAgent: "pi", piThinkingLevel: "low", runtimeSessionId: "prior", env: { OPENROUTER_API_KEY: "canary" } })).toEqual({ provider: "acpx", acpxAgent: "pi", piThinkingLevel: "low" });
+});
+it("inherits Hermes preferences without host commands, homes, secrets or sessions", () => {
+  expect(inheritHermesLocalAdapterConfig({ model: "example-model", provider: "example-provider", persistSession: false,
+    quiet: true, maxTurnsPerRun: 20, timeoutSec: 300, graceSec: 10,
+    hermesCommand: "/synthetic/launcher", env: { HERMES_HOME: "/synthetic/home", TOKEN: "synthetic" },
+    sessionId: "synthetic-session", cwd: "/synthetic/work", instructionsFilePath: "/synthetic/AGENTS.md" }))
+    .toEqual({ model: "example-model", provider: "example-provider", persistSession: false,
+      quiet: true, maxTurnsPerRun: 20, timeoutSec: 300, graceSec: 10 });
+  expect(inheritHermesLocalAdapterConfig(null)).toEqual({});
+  expect(inheritHermesLocalAdapterConfig({ model: {}, timeoutSec: Infinity, graceSec: -1, quiet: "true" })).toEqual({});
 });

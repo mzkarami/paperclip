@@ -1,0 +1,27 @@
+{
+  "companyId": "11111111-1111-4111-8111-111111111111",
+  "companyHome": "/srv/example/hermes",
+  "runtimeSource": "/opt/example/hermes-agent",
+  "bootstrapHome": "/opt/example/hermes-home",
+  "runRoot": "/srv/example/runs",
+  "receiptPath": "/srv/example/receipts",
+  "apiBase": "https://paperclip.example.invalid",
+  "apiAliases": [
+    "https://paperclip.example.invalid",
+    "https://paperclip.example.invalid/api"
+  ],
+  "mcpMinima": {
+    "knowledge": 4,
+    "business": 2
+  },
+  "receiptTools": [
+    "mcp__knowledge__list_pages",
+    "mcp__business__metadata"
+  ],
+  "model": "operator-selected-model",
+  "provider": "openai-codex",
+  "apiMode": "codex_responses",
+  "companyEnv": [
+    "EXAMPLE_CONNECTOR_TOKEN"
+  ]
+}

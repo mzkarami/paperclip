@@ -267,6 +267,11 @@ function Setup({
     queryKey: queryKeys.adapters.all,
     queryFn: () => adaptersApi.list(),
   });
+  const companyDefaults = useQuery({
+    queryKey: ["company-agent-defaults", companyId],
+    queryFn: () => agentsApi.defaults(companyId),
+    enabled: adapterType === "hermes_local",
+  });
   const agents = useQuery({
     queryKey: queryKeys.agents.list(companyId),
     queryFn: () => agentsApi.list(companyId),
@@ -469,7 +474,7 @@ function Setup({
     && general.isSuccess && !general.isFetching
     && (runner !== "auto" || (adapters.isSuccess && !adapters.isFetching))
   ));
-  const ready = connectionReady && !preparingComputer;
+  const ready = connectionReady && !preparingComputer && (adapterType !== "hermes_local" || (!companyDefaults.isPending && !companyDefaults.isError));
   const busy = testState === "running" || saving || environmentSaving;
 
   function buildConfig(
@@ -477,6 +482,9 @@ function Setup({
     binding = selectedBinding,
     setupRunner?: AgentRunner,
   ): Record<string, unknown> {
+    if (adapterType === "hermes_local" && (companyDefaults.isPending || companyDefaults.isError)) {
+      throw new Error("Organization defaults must load before saving Hermes setup.");
+    }
     const values = {
       ...defaultCreateValues,
       adapterType,
@@ -505,6 +513,20 @@ function Setup({
     } : {};
     const config = getUIAdapter(preserveNativeHarness && runner === "paperclip" && brandType !== "pi_local" ? "paperclip_runner" : adapterType).buildAdapterConfig(preserveNativeHarness && runner === "paperclip" ? { ...values, adapterSchemaValues: nativeSchema } : values,
       antigravityCandidate ? { candidateHarnesses: [antigravityCandidate] } : undefined);
+    // This simplified setup has no turn, timeout or persistence controls.
+    // Preserve saved/operator values; missing budgets use the stock serializer.
+    if (adapterType === "hermes_local" && companyDefaults.data?.adapterType === adapterType) {
+      if (created?.adapterType === adapterType) {
+        Object.assign(config, { ...created.adapterConfig, ...config });
+      }
+      for (const key of ["maxTurnsPerRun", "timeoutSec", "persistSession"]) {
+        // The company bridge rejects resume; do not enable persistence implicitly.
+        if (key === "persistSession") config[key] = false;
+        if (created?.adapterType === adapterType && created.adapterConfig[key] !== undefined) {
+          config[key] = created.adapterConfig[key];
+        }
+      }
+    }
     if (preserveNativeHarness && runner === "paperclip" && profile) {
       Object.assign(config, nativeSchema, profile.provider === "opencode" ? { opencodePermissionMode: "allow" } : profile.provider === "codex" ? { codexPermissionMode: "never" } : {}, paperclipRunnerCreationLifecycle(profile));
     }
@@ -1535,6 +1557,9 @@ function Setup({
                       disabled={pendingAntigravity || !ready || busy || Boolean(connectionAdapter && !connection)}
                       onTest={() => void runTest()}
                     />
+                    {adapterType === "hermes_local" && companyDefaults.isError && (
+                      <p role="alert" className="text-sm text-destructive">Could not load organization defaults. <button type="button" onClick={() => void companyDefaults.refetch()}>Retry</button></p>
+                    )}
                     {error && testState !== "fail" && (
                       <p role="alert" className="text-sm text-destructive">
                         {error}

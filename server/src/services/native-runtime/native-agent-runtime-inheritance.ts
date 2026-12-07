@@ -81,3 +81,19 @@ export function inheritNativeRunnerAdapterConfig(adapterConfig: unknown): Record
   }
   return inherited;
 }
+/** Runtime preferences only: never copy credentials, homes, commands or sessions. */
+export function inheritHermesLocalAdapterConfig(adapterConfig: unknown): Record<string, unknown> {
+  const source = isRecord(adapterConfig) ? adapterConfig : {};
+  const inherited: Record<string, unknown> = {};
+  for (const key of ["model", "provider"] as const) {
+    if (typeof source[key] === "string" && source[key].trim()) inherited[key] = source[key];
+  }
+  for (const key of ["persistSession", "quiet"] as const) {
+    if (typeof source[key] === "boolean") inherited[key] = source[key];
+  }
+  for (const key of ["maxTurnsPerRun", "timeoutSec", "graceSec"] as const) {
+    const value = source[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) inherited[key] = value;
+  }
+  return inherited;
+}

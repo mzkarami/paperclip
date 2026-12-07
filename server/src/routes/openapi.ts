@@ -3805,6 +3805,20 @@ registerCurrentRoute({
 
 registry.registerPath({
   method: "get",
+  path: "/api/companies/{companyId}/agent-defaults",
+  tags: ["agents"],
+  summary: "Get the company default adapter for new agents",
+  description: "Requires authenticated company access. Returns only the suggested adapter type, or null when no company default is configured. Operator host configuration and credentials are never included.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: {
+    200: r.ok(z.object({ adapterType: z.string().nullable() }).strict()),
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/companies/{companyId}/agents",
   tags: ["agents"],
   summary: "List agents in a company",
