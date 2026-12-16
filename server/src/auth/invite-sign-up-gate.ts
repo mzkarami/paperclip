@@ -89,12 +89,20 @@ export async function assertInviteSignUpAllowed(
   if (!decision.allowed) throw inviteSignUpRejectedError();
 }
 
-export function inviteSignUpAuthOptions(db: Db) {
-  const admissions = new WeakMap<Headers, string>();
+export function inviteSignUpAuthOptions(db: Db, readMode?: () => Promise<AuthSignUpMode>) {
+  const admissions = new WeakMap<Headers, string | null>();
   return {
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== "/sign-up/email") return;
+        const mode = readMode ? await readMode() : "invite";
+        if (mode === "disabled") {
+          throw APIError.from("FORBIDDEN", { code: "EMAIL_PASSWORD_SIGN_UP_DISABLED", message: "Registration is disabled." });
+        }
+        if (mode === "open" && ctx.headers) {
+          admissions.set(ctx.headers, null);
+          return;
+        }
         const token = normalizeInviteSignUpToken(ctx.headers?.get(INVITE_SIGN_UP_TOKEN_HEADER));
         const invite = token ? await loadInviteBySignUpToken(db, token) : null;
         if (!ctx.headers || !invite || !evaluateInviteSignUp({ mode: "invite", token, invite }).allowed) {
@@ -108,9 +116,9 @@ export function inviteSignUpAuthOptions(db: Db) {
         create: {
           before: async (user: Record<string, unknown>, ctx: { headers?: Headers } | null) => {
             const id = ctx?.headers && admissions.get(ctx.headers);
-            if (!ctx?.headers || !id) throw inviteSignUpRejectedError();
+            if (!ctx?.headers || id === undefined) throw inviteSignUpRejectedError();
             admissions.delete(ctx.headers);
-            return { data: { ...user, registrationInviteId: id } };
+            return { data: id === null ? user : { ...user, registrationInviteId: id } };
           },
         },
       },
